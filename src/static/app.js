@@ -24,6 +24,33 @@ document.addEventListener("DOMContentLoaded", () => {
   const loginForm = document.getElementById("login-form");
   const closeLoginModal = document.querySelector(".close-login-modal");
   const loginMessage = document.getElementById("login-message");
+  const announcementBanner = document.getElementById("announcement-banner");
+  const announcementContent = document.getElementById("announcement-content");
+  const manageAnnouncementsButton = document.getElementById(
+    "manage-announcements-button"
+  );
+  const announcementsModal = document.getElementById("announcements-modal");
+  const closeAnnouncementsModal = document.querySelector(
+    ".close-announcements-modal"
+  );
+  const announcementsList = document.getElementById("announcements-list");
+  const announcementsAdminMessage = document.getElementById(
+    "announcements-admin-message"
+  );
+  const announcementForm = document.getElementById("announcement-form");
+  const announcementIdInput = document.getElementById("announcement-id");
+  const announcementMessageInput = document.getElementById(
+    "announcement-message"
+  );
+  const announcementStartsAtInput = document.getElementById(
+    "announcement-starts-at"
+  );
+  const announcementExpiresAtInput = document.getElementById(
+    "announcement-expires-at"
+  );
+  const announcementCancelEditButton = document.getElementById(
+    "announcement-cancel-edit"
+  );
 
   // Activity categories with corresponding colors
   const activityTypes = {
@@ -40,6 +67,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let searchQuery = "";
   let currentDay = "";
   let currentTimeRange = "";
+  let activeAnnouncements = [];
+  let allAnnouncements = [];
 
   // Authentication state
   let currentUser = null;
@@ -144,17 +173,309 @@ document.addEventListener("DOMContentLoaded", () => {
   function updateAuthUI() {
     if (currentUser) {
       loginButton.classList.add("hidden");
+      manageAnnouncementsButton.classList.remove("hidden");
       userInfo.classList.remove("hidden");
       displayName.textContent = currentUser.display_name;
     } else {
       loginButton.classList.remove("hidden");
+      manageAnnouncementsButton.classList.add("hidden");
       userInfo.classList.add("hidden");
       displayName.textContent = "";
+      closeAnnouncementsModalHandler();
     }
 
     updateAuthBodyClass();
     // Refresh the activities to update the UI
     fetchActivities();
+  }
+
+  function renderAnnouncementBanner() {
+    if (!activeAnnouncements.length) {
+      announcementBanner.classList.add("hidden");
+      announcementContent.innerHTML = "";
+      return;
+    }
+
+    announcementBanner.classList.remove("hidden");
+    announcementContent.innerHTML = activeAnnouncements
+      .map((announcement) => {
+        const startsAt = announcement.starts_at
+          ? `Comeca em ${new Date(
+              `${announcement.starts_at}T00:00:00`
+            ).toLocaleDateString("pt-BR")}`
+          : "Ativo agora";
+        const expiresAt = new Date(
+          `${announcement.expires_at}T00:00:00`
+        ).toLocaleDateString("pt-BR");
+
+        return `
+          <article class="announcement-item">
+            <p class="announcement-message">${announcement.message}</p>
+            <p class="announcement-meta">${startsAt} • Expira em ${expiresAt}</p>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  async function fetchActiveAnnouncements() {
+    try {
+      const response = await fetch("/announcements");
+      if (!response.ok) {
+        throw new Error("Failed to fetch announcements");
+      }
+
+      activeAnnouncements = await response.json();
+      renderAnnouncementBanner();
+    } catch (error) {
+      console.error("Erro ao buscar anuncios ativos:", error);
+      announcementBanner.classList.add("hidden");
+    }
+  }
+
+  function resetAnnouncementForm() {
+    announcementIdInput.value = "";
+    announcementForm.reset();
+    announcementCancelEditButton.classList.add("hidden");
+  }
+
+  function openAnnouncementsModal() {
+    if (!currentUser) {
+      showMessage("Apenas usuarios logados podem gerenciar anuncios.", "error");
+      return;
+    }
+
+    announcementsModal.classList.remove("hidden");
+    setTimeout(() => {
+      announcementsModal.classList.add("show");
+    }, 10);
+    resetAnnouncementForm();
+    fetchAllAnnouncements();
+  }
+
+  function closeAnnouncementsModalHandler() {
+    announcementsModal.classList.remove("show");
+    setTimeout(() => {
+      announcementsModal.classList.add("hidden");
+      announcementsAdminMessage.classList.add("hidden");
+      resetAnnouncementForm();
+    }, 300);
+  }
+
+  function showAnnouncementsAdminMessage(text, type) {
+    announcementsAdminMessage.textContent = text;
+    announcementsAdminMessage.className = `message ${type}`;
+    announcementsAdminMessage.classList.remove("hidden");
+  }
+
+  function renderAnnouncementsAdminList() {
+    if (!allAnnouncements.length) {
+      announcementsList.innerHTML = `
+        <div class="no-results compact">
+          <p>Nenhum anuncio cadastrado.</p>
+        </div>
+      `;
+      return;
+    }
+
+    announcementsList.innerHTML = allAnnouncements
+      .map((announcement) => {
+        const startsAtLabel = announcement.starts_at
+          ? new Date(`${announcement.starts_at}T00:00:00`).toLocaleDateString(
+              "pt-BR"
+            )
+          : "Imediato";
+        const expiresAtLabel = new Date(
+          `${announcement.expires_at}T00:00:00`
+        ).toLocaleDateString("pt-BR");
+
+        return `
+          <article class="announcement-admin-item" data-id="${announcement.id}">
+            <div>
+              <p class="announcement-admin-message">${announcement.message}</p>
+              <p class="announcement-admin-meta">Inicio: ${startsAtLabel} • Expira: ${expiresAtLabel}</p>
+            </div>
+            <div class="announcement-admin-actions">
+              <button class="secondary-button announcement-edit" data-id="${announcement.id}">Editar</button>
+              <button class="danger-button announcement-delete" data-id="${announcement.id}">Excluir</button>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+
+    announcementsList
+      .querySelectorAll(".announcement-edit")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          const announcement = allAnnouncements.find(
+            (item) => item.id === button.dataset.id
+          );
+
+          if (!announcement) {
+            return;
+          }
+
+          announcementIdInput.value = announcement.id;
+          announcementMessageInput.value = announcement.message;
+          announcementStartsAtInput.value = announcement.starts_at || "";
+          announcementExpiresAtInput.value = announcement.expires_at;
+          announcementCancelEditButton.classList.remove("hidden");
+          announcementMessageInput.focus();
+        });
+      });
+
+    announcementsList
+      .querySelectorAll(".announcement-delete")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          const announcement = allAnnouncements.find(
+            (item) => item.id === button.dataset.id
+          );
+
+          if (!announcement) {
+            return;
+          }
+
+          showConfirmationDialog(
+            `Excluir o anuncio selecionado?`,
+            async () => {
+              await deleteAnnouncement(announcement.id);
+            }
+          );
+        });
+      });
+  }
+
+  async function fetchAllAnnouncements() {
+    if (!currentUser) {
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `/announcements/all?teacher_username=${encodeURIComponent(
+          currentUser.username
+        )}`
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        showAnnouncementsAdminMessage(
+          data.detail || "Falha ao carregar anuncios.",
+          "error"
+        );
+        return;
+      }
+
+      allAnnouncements = data;
+      renderAnnouncementsAdminList();
+    } catch (error) {
+      console.error("Erro ao carregar anuncios:", error);
+      showAnnouncementsAdminMessage(
+        "Falha ao carregar anuncios. Tente novamente.",
+        "error"
+      );
+    }
+  }
+
+  async function saveAnnouncement(event) {
+    event.preventDefault();
+
+    if (!currentUser) {
+      showAnnouncementsAdminMessage(
+        "Apenas usuarios logados podem gerenciar anuncios.",
+        "error"
+      );
+      return;
+    }
+
+    const payload = {
+      message: announcementMessageInput.value.trim(),
+      starts_at: announcementStartsAtInput.value || null,
+      expires_at: announcementExpiresAtInput.value,
+    };
+
+    const isEditing = Boolean(announcementIdInput.value);
+    const endpoint = isEditing
+      ? `/announcements/${encodeURIComponent(announcementIdInput.value)}`
+      : "/announcements";
+    const method = isEditing ? "PUT" : "POST";
+
+    try {
+      const response = await fetch(
+        `${endpoint}?teacher_username=${encodeURIComponent(
+          currentUser.username
+        )}`,
+        {
+          method,
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const data = await response.json();
+      if (!response.ok) {
+        showAnnouncementsAdminMessage(
+          data.detail || "Nao foi possivel salvar o anuncio.",
+          "error"
+        );
+        return;
+      }
+
+      showAnnouncementsAdminMessage(
+        isEditing ? "Anuncio atualizado com sucesso." : "Anuncio criado com sucesso.",
+        "success"
+      );
+      resetAnnouncementForm();
+      await fetchAllAnnouncements();
+      await fetchActiveAnnouncements();
+    } catch (error) {
+      console.error("Erro ao salvar anuncio:", error);
+      showAnnouncementsAdminMessage(
+        "Nao foi possivel salvar o anuncio. Tente novamente.",
+        "error"
+      );
+    }
+  }
+
+  async function deleteAnnouncement(announcementId) {
+    if (!currentUser) {
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `/announcements/${encodeURIComponent(
+          announcementId
+        )}?teacher_username=${encodeURIComponent(currentUser.username)}`,
+        { method: "DELETE" }
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        showAnnouncementsAdminMessage(
+          data.detail || "Nao foi possivel excluir o anuncio.",
+          "error"
+        );
+        return;
+      }
+
+      showAnnouncementsAdminMessage("Anuncio excluido com sucesso.", "success");
+      if (announcementIdInput.value === announcementId) {
+        resetAnnouncementForm();
+      }
+      await fetchAllAnnouncements();
+      await fetchActiveAnnouncements();
+    } catch (error) {
+      console.error("Erro ao excluir anuncio:", error);
+      showAnnouncementsAdminMessage(
+        "Nao foi possivel excluir o anuncio. Tente novamente.",
+        "error"
+      );
+    }
   }
 
   // Update body class for CSS targeting
@@ -238,11 +559,25 @@ document.addEventListener("DOMContentLoaded", () => {
   loginButton.addEventListener("click", openLoginModal);
   logoutButton.addEventListener("click", logout);
   closeLoginModal.addEventListener("click", closeLoginModalHandler);
+  manageAnnouncementsButton.addEventListener("click", openAnnouncementsModal);
+  closeAnnouncementsModal.addEventListener(
+    "click",
+    closeAnnouncementsModalHandler
+  );
+  announcementForm.addEventListener("submit", saveAnnouncement);
+  announcementCancelEditButton.addEventListener("click", () => {
+    resetAnnouncementForm();
+    announcementsAdminMessage.classList.add("hidden");
+  });
 
   // Close login modal when clicking outside
   window.addEventListener("click", (event) => {
     if (event.target === loginModal) {
       closeLoginModalHandler();
+    }
+
+    if (event.target === announcementsModal) {
+      closeAnnouncementsModalHandler();
     }
   });
 
@@ -902,5 +1237,6 @@ document.addEventListener("DOMContentLoaded", () => {
   // Initialize app
   checkAuthentication();
   initializeFilters();
+  fetchActiveAnnouncements();
   fetchActivities();
 });
